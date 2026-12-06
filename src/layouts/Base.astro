@@ -29,7 +29,6 @@ const notes = posts.map((p) => ({ id: p.id, title: p.data.title }));
 const corpus = posts.reduce((n, p) => n + tokensIn(p.body), 0);
 const BOOT: [string, string][] = [
   ['data', `${posts.length} notes · ${corpus.toLocaleString('en-US')} tokens`],
-  ['pretrain', 'B.Tech ECE · JNTU Hyderabad'],
   ['finetune', 'M.S. CS (AI/ML) · UT Arlington'],
   ['deploy', 'ML4H · Broad Institute'],
   ['live', 'deepaktokenizer.vercel.app'],
