@@ -1,0 +1,251 @@
+---
+import Base from '../layouts/Base.astro';
+import inference from '../data/inference.json';
+
+// Same weights as the homepage export, converted to ONNX for the browser.
+const MODEL = `onnx-community/${inference.model.split('/').pop()}`;
+const modelName = inference.model.split('/').pop()!.replace(/-Instruct$/, '');
+const examples = ['I build models that read clinical notes.', 'Deepak Nelapatla', 'Always up for a game.'];
+---
+<Base title="try" description="Tokenize your own words, then see how much of you a small language model can predict. Runs entirely in your browser.">
+  <section class="hero">
+    <h1>Try it</h1>
+    <p class="intro">Two things to do with your own words. Both run in your browser; nothing you type is sent anywhere.</p>
+  </section>
+
+  <section class="try" data-tokenize>
+    <h2>Tokenize</h2>
+    <p class="try-hint">How a language model sees text before it reads it. Counts update as you type.</p>
+    <label class="sr-only" for="tok-input">Text to tokenize</label>
+    <textarea id="tok-input" class="try-input" rows="2" spellcheck="false">I build models that read clinical notes.</textarea>
+    <p class="try-chips">
+      {examples.map((e) => <button type="button" class="chip" data-example={e}>{e}</button>)}
+    </p>
+    <p class="tokens try-tokens" aria-hidden="true" data-tok-out></p>
+    <p class="try-counts" data-tok-counts aria-live="polite">loading tokenizers…</p>
+    <label class="try-check"><input type="checkbox" data-tok-ids /> show token ids</label>
+    <p class="try-ids" data-tok-ids-out hidden></p>
+  </section>
+
+  <section class="try" data-predict data-model={MODEL} data-home-alpha={inference.alpha} data-mine-system={inference.system} data-mine-line={inference.lines.join('\n')}>
+    <h2>Can a model predict you?</h2>
+    <p class="try-hint">
+      The homepage shows {modelName} reading my system prompt and trying to guess my words. Give it yours,
+      and it’ll compare how predictable you are with me. Leave the system prompt empty and it uses its
+      default (“You are Qwen…”).
+    </p>
+    <label class="try-label" for="sys-input">system prompt <span>(optional)</span></label>
+    <textarea id="sys-input" class="try-input" rows="2" spellcheck="false" placeholder="You are …, a … who …"></textarea>
+    <label class="try-label" for="say-input">something you’d say <span>(enter to score, shift+enter for a new line)</span></label>
+    <textarea id="say-input" class="try-input" rows="2" maxlength="400" spellcheck="false" placeholder="A sentence or two, the way you’d actually say it."></textarea>
+    <p class="try-actions">
+      <button type="button" class="try-btn" data-load>Load the model · ~510 MB, once</button>
+      <button type="button" class="try-btn" data-score hidden>Score it</button>
+      <button type="button" class="chip" data-mine>use mine</button>
+    </p>
+    <p class="try-status" data-status aria-live="polite">The model (8-bit, about 510 MB) downloads to your browser cache the first time and runs on your CPU. Best on a laptop.</p>
+    <progress class="try-progress" data-progress max="100" value="0" hidden></progress>
+    <p class="reply try-out" data-out aria-hidden="true"></p>
+    <p class="try-verdict" data-verdict aria-live="polite"></p>
+    <p class="try-actions" data-share-row hidden>
+      <button type="button" class="chip" data-share>share this</button>
+      <span class="try-note" data-share-note>The link carries your words after the #, which browsers never send to a server.</span>
+    </p>
+    <p class="try-note">Runs an 8-bit copy of the same model in your browser, so the odds differ slightly from the homepage’s full-precision run. “use mine” is a quick way to see how close it gets.</p>
+  </section>
+
+  <script>
+    // ---------- Tokenize: js-tiktoken in a worker, the same library that counts tokens on every post ----------
+    const tokBox = document.querySelector<HTMLElement>('[data-tokenize]')!;
+    const input = tokBox.querySelector<HTMLTextAreaElement>('#tok-input')!;
+    const out = tokBox.querySelector<HTMLElement>('[data-tok-out]')!;
+    const counts = tokBox.querySelector<HTMLElement>('[data-tok-counts]')!;
+    const idsToggle = tokBox.querySelector<HTMLInputElement>('[data-tok-ids]')!;
+    const idsOut = tokBox.querySelector<HTMLElement>('[data-tok-ids-out]')!;
+    type TokReply = { text: string; pieces: string[]; ids: number[]; total: number; cl100k?: number; gpt2?: number };
+    let last: TokReply | undefined;
+
+    const tokWorker = new Worker(new URL('../scripts/tok.worker.ts', import.meta.url), { type: 'module' });
+    tokWorker.onmessage = (e: MessageEvent<TokReply>) => {
+      if (e.data.text !== input.value) return; // stale: a newer keystroke is on its way
+      last = e.data;
+      render();
+    };
+    tokWorker.onerror = () => { counts.textContent = 'Couldn’t load the tokenizers. Try reloading.'; };
+
+    function render() {
+      if (!last) return;
+      const frag = document.createDocumentFragment();
+      last.pieces.forEach((piece, i) => {
+        const span = document.createElement('span');
+        span.className = `t${i % 4}`;
+        span.textContent = piece.replace(/\n/g, '↵\n');
+        frag.append(span);
+      });
+      if (last.total > last.pieces.length) frag.append(` … +${last.total - last.pieces.length} more tokens`);
+      out.replaceChildren(frag);
+      const n = (v?: number) => (v === undefined ? '…' : v);
+      counts.textContent = `${last.total} tokens in GPT-4o (o200k) · ${n(last.cl100k)} in GPT-4 (cl100k) · ${n(last.gpt2)} in GPT-2`;
+      if (idsToggle.checked) idsOut.textContent = last.ids.join(' ') + (last.total > last.ids.length ? ' …' : '');
+    }
+
+    // Coalesce bursts of typing; the worker only ever tokenizes the latest text.
+    let pending = 0;
+    const scheduleRender = () => {
+      clearTimeout(pending);
+      pending = window.setTimeout(() => tokWorker.postMessage(input.value), 16);
+    };
+    input.addEventListener('input', scheduleRender);
+    idsToggle.addEventListener('change', () => { idsOut.hidden = !idsToggle.checked; render(); });
+    for (const chip of tokBox.querySelectorAll<HTMLButtonElement>('[data-example]')) {
+      chip.addEventListener('click', () => { input.value = chip.dataset.example!; scheduleRender(); input.focus(); });
+    }
+    tokWorker.postMessage(input.value);
+
+    // ---------- Predict: the homepage's model, teacher-forced on the visitor's sentence ----------
+    const box = document.querySelector<HTMLElement>('[data-predict]')!;
+    const MODEL = box.dataset.model!;
+    const modelName = MODEL.split('/').pop()!.replace(/-Instruct$/, '');
+    const homeAlpha = Number(box.dataset.homeAlpha);
+    const sysInput = box.querySelector<HTMLTextAreaElement>('#sys-input')!;
+    const sayInput = box.querySelector<HTMLTextAreaElement>('#say-input')!;
+    const loadBtn = box.querySelector<HTMLButtonElement>('[data-load]')!;
+    const scoreBtn = box.querySelector<HTMLButtonElement>('[data-score]')!;
+    const status = box.querySelector<HTMLElement>('[data-status]')!;
+    const progress = box.querySelector<HTMLProgressElement>('[data-progress]')!;
+    const result = box.querySelector<HTMLElement>('[data-out]')!;
+    const verdict = box.querySelector<HTMLElement>('[data-verdict]')!;
+
+    const shareRow = box.querySelector<HTMLElement>('[data-share-row]')!;
+    const shareBtn = box.querySelector<HTMLButtonElement>('[data-share]')!;
+    const shareNote = box.querySelector<HTMLElement>('[data-share-note]')!;
+    let shareText = '';
+
+    // A shared link (/try#say=…&sys=…) prefills the boxes; the visitor still loads and scores it themselves.
+    const shared = new URLSearchParams(location.hash.slice(1));
+    if (shared.get('say')) {
+      sayInput.value = shared.get('say')!.slice(0, 400);
+      sysInput.value = shared.get('sys') ?? '';
+      box.scrollIntoView({ block: 'start' });
+      status.textContent = 'Someone shared this with you. Load the model to see how predictable it is.';
+    }
+
+    shareBtn.addEventListener('click', async () => {
+      const params = new URLSearchParams({ say: sayInput.value.trim() });
+      if (sysInput.value.trim()) params.set('sys', sysInput.value.trim());
+      const url = `${location.origin}/try#${params}`;
+      try {
+        if (navigator.share) await navigator.share({ title: 'Can a model predict you?', text: shareText, url });
+        else { await navigator.clipboard.writeText(`${shareText} ${url}`); shareNote.textContent = 'Copied: your result and a link to it.'; }
+      } catch { /* share sheet dismissed */ }
+    });
+
+    box.querySelector<HTMLButtonElement>('[data-mine]')!.addEventListener('click', () => {
+      sysInput.value = box.dataset.mineSystem!;
+      sayInput.value = box.dataset.mineLine!;
+    });
+
+    let tokenizer: any, model: any, lib: any;
+    // My own text, scored by this same in-browser model, so the comparison is like for like.
+    let mineAlpha: number | undefined;
+
+    loadBtn.addEventListener('click', async () => {
+      loadBtn.disabled = true;
+      progress.hidden = false;
+      status.textContent = 'Loading the runtime…';
+      try {
+        lib = await import('@huggingface/transformers');
+        const files: Record<string, [number, number]> = {};
+        // 8-bit on CPU everywhere: the 4-bit WebGPU build drifts too far from the homepage's
+        // full-precision odds to be a fair comparison, and CPU gives every browser the same numbers.
+        const opts = {
+          device: 'wasm',
+          dtype: 'q8',
+          // Sum per-file progress; the weights file dominates.
+          progress_callback: (p: any) => {
+            if (p.status !== 'progress' || !p.total) return;
+            files[p.file] = [p.loaded, p.total];
+            const [loaded, total] = Object.values(files).reduce((a, f) => [a[0] + f[0], a[1] + f[1]], [0, 0]);
+            progress.value = (loaded / total) * 100;
+            status.textContent = `Downloading: ${Math.round(loaded / 1e6)} / ${Math.round(total / 1e6)} MB`;
+          },
+        };
+        tokenizer = await lib.AutoTokenizer.from_pretrained(MODEL);
+        model = await lib.AutoModelForCausalLM.from_pretrained(MODEL, opts);
+        progress.hidden = true;
+        loadBtn.hidden = true;
+        scoreBtn.hidden = false;
+        status.textContent = 'Model ready. Write something and score it.';
+        sayInput.focus();
+      } catch (err) {
+        loadBtn.disabled = false;
+        progress.hidden = true;
+        status.textContent = `Couldn’t load the model: ${(err as Error).message}. A recent desktop browser works best.`;
+      }
+    });
+
+    // Same scoring as scripts/export_inference.py: one forward pass, then for each
+    // token of the sentence, the model's distribution given everything before it.
+    async function score(system: string, sentence: string) {
+      const messages = system.trim() ? [{ role: 'system', content: system.trim() }] : [];
+      const prefix: string = tokenizer.apply_chat_template(messages, { tokenize: false, add_generation_prompt: true });
+      const prefixIds: number[] = tokenizer.encode(prefix, { add_special_tokens: false });
+      const ids: number[] = tokenizer.encode(prefix + sentence, { add_special_tokens: false });
+      if (prefixIds.some((t, i) => ids[i] !== t)) throw new Error('prompt and sentence merged into one token; add a space');
+      const shape = [1, ids.length];
+      const input_ids = new lib.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), shape);
+      const attention_mask = new lib.Tensor('int64', new BigInt64Array(ids.length).fill(1n), shape);
+      let { logits } = await model({ input_ids, attention_mask });
+      if (logits.type !== 'float32') logits = logits.to('float32');
+      const vocab = logits.dims[2];
+      const all = logits.data as Float32Array;
+      const tokens = [];
+      for (let pos = prefixIds.length; pos < ids.length; pos++) {
+        const row = all.subarray((pos - 1) * vocab, pos * vocab);
+        let max = -Infinity;
+        for (let v = 0; v < vocab; v++) if (row[v] > max) max = row[v];
+        let sum = 0, best = 0;
+        for (let v = 0; v < vocab; v++) { sum += Math.exp(row[v] - max); if (row[v] > row[best]) best = v; }
+        const actual = ids[pos];
+        const p = Math.exp(row[actual] - max) / sum;
+        tokens.push({ text: tokenizer.decode([actual]), guess: tokenizer.decode([best]), hit: best === actual, p, bits: -Math.log2(Math.max(p, 1e-12)) });
+      }
+      return tokens;
+    }
+
+    scoreBtn.addEventListener('click', async () => {
+      const sentence = sayInput.value.trim();
+      if (!sentence) { status.textContent = 'Write a sentence first.'; sayInput.focus(); return; }
+      scoreBtn.disabled = true;
+      status.textContent = 'Reading…';
+      try {
+        const tokens = await score(sysInput.value, sentence);
+        mineAlpha ??= (await score(box.dataset.mineSystem!, box.dataset.mineLine!)).reduce((a, t, _, all) => a + (t.hit ? 1 / all.length : 0), 0);
+        result.replaceChildren(...tokens.map((t, i) => {
+          const span = document.createElement('span');
+          span.className = `dt on t${i % 4}${t.hit ? '' : ' miss'}`;
+          if (!t.hit) span.dataset.guess = t.guess.replace(/\n/g, '↵').trim() || '·';
+          span.title = `p ${t.p < 0.001 ? '<0.001' : t.p.toFixed(3)} · ${t.bits.toFixed(1)} bits`;
+          span.textContent = t.text;
+          return span;
+        }));
+        const hits = tokens.filter((t) => t.hit).length;
+        const alpha = hits / tokens.length;
+        const surprise = tokens.reduce((a, t) => (t.bits > a.bits ? t : a), tokens[0]);
+        const mine = mineAlpha!;
+        const compare = Math.abs(alpha - mine) < 0.005 ? 'Exactly as predictable as me.' : alpha < mine ? 'You’re harder to predict than me.' : 'You’re easier to predict than me.';
+        verdict.textContent = `The model predicted ${hits} of your ${tokens.length} tokens (α ${alpha.toFixed(2)}). Scored the same way in your browser, it predicts ${Math.round(mine * 100)}% of me (${Math.round(homeAlpha * 100)}% at full precision on the homepage). ${compare} Most surprising: “${surprise.text.trim()}” at ${surprise.bits.toFixed(1)} bits.`;
+        status.textContent = 'Struck-through words above yours are what the model expected instead.';
+        shareText = `${modelName} predicted ${hits} of my ${tokens.length} tokens (α ${alpha.toFixed(2)}). Can it predict you?`;
+        shareRow.hidden = false;
+      } catch (err) {
+        status.textContent = `Couldn’t score that: ${(err as Error).message}`;
+      } finally {
+        scoreBtn.disabled = false;
+      }
+    });
+    sayInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !scoreBtn.hidden) { e.preventDefault(); scoreBtn.click(); }
+    });
+  </script>
+</Base>

@@ -1,0 +1,50 @@
+---
+import Base from '../layouts/Base.astro';
+import PostList from '../components/PostList.astro';
+import ChatTurn from '../components/ChatTurn.astro';
+import { AUTHOR, EMAIL, PROFILES, getPosts } from '../lib';
+
+// The "now" box, written as the system prompt a model would get to play me.
+// Rewrite it whenever life changes, then rerun scripts/export_inference.py.
+// [text, emphasized?] pairs; ChatTurn checks the joined text against the export.
+const SYSTEM: [string, boolean][] = [
+  ['You are Deepak, an ML engineer on the ML4H team at the Broad Institute. You are currently ', false],
+  ['predicting late-life depression and stroke from longitudinal EHR notes', true],
+  [', playing ', false],
+  ['cricket, badminton and volleyball', true],
+  [' (always up for a game), and thinking about ', false],
+  ['building consistency in life', true],
+  ['.', false],
+];
+
+const REPLY = [
+  'I build models that read clinical notes.',
+  'Off the clock: cricket, badminton, volleyball. Always up for a game.',
+];
+
+const posts = await getPosts();
+const person = {
+  '@context': 'https://schema.org',
+  '@type': 'Person',
+  name: AUTHOR,
+  url: Astro.site?.href,
+  email: `mailto:${EMAIL}`,
+  jobTitle: 'Machine Learning Engineer',
+  worksFor: { '@type': 'Organization', name: 'Broad Institute of MIT and Harvard' },
+  alumniOf: [
+    { '@type': 'CollegeOrUniversity', name: 'University of Texas at Arlington' },
+    { '@type': 'CollegeOrUniversity', name: 'JNTU Hyderabad' },
+  ],
+  knowsAbout: ['machine learning', 'clinical NLP', 'electronic health records', 'language models'],
+  sameAs: PROFILES.map((p) => p.href),
+};
+---
+<Base jsonld={person}>
+  <section class="hero">
+    <h1>Deepak Nelapatla</h1>
+    <ChatTurn system={SYSTEM} lines={REPLY} />
+  </section>
+
+  <h2 class="list-heading" id="notes"><span>Notes</span><a href="/notes" class="list-more">search all ↗</a></h2>
+  <PostList posts={posts} />
+</Base>

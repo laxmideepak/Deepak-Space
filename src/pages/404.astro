@@ -1,0 +1,19 @@
+---
+import Base from '../layouts/Base.astro';
+import Tokens from '../components/Tokens.astro';
+import { liveTags } from '../lib';
+const tags = await liveTags();
+---
+<Base title="Not found">
+  <section class="hero">
+    <h1>404</h1>
+    <Tokens text="This page isn’t in my vocabulary." />
+    <p class="intro">Byte-level BPE never hits an unknown token. This URL did.</p>
+    <p class="loss-nan" aria-hidden="true">loss: nan · KeyError: <span data-path>'?'</span></p>
+    <script is:inline>document.querySelector('[data-path]').textContent = `'${location.pathname}'`;</script>
+  </section>
+  <p class="pills">
+    {tags.map((t) => <a href={`/tags/${t}`}>{t}</a>)}
+    <a href="/">home</a>
+  </p>
+</Base>
