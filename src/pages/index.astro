@@ -31,10 +31,7 @@ const person = {
   email: `mailto:${EMAIL}`,
   jobTitle: 'Machine Learning Engineer',
   worksFor: { '@type': 'Organization', name: 'Broad Institute of MIT and Harvard' },
-  alumniOf: [
-    { '@type': 'CollegeOrUniversity', name: 'University of Texas at Arlington' },
-    { '@type': 'CollegeOrUniversity', name: 'JNTU Hyderabad' },
-  ],
+  alumniOf: { '@type': 'CollegeOrUniversity', name: 'University of Texas at Arlington' },
   knowsAbout: ['machine learning', 'clinical NLP', 'electronic health records', 'language models'],
   sameAs: PROFILES.map((p) => p.href),
 };
